@@ -194,7 +194,7 @@ fun MiniPlayerCard(
     // 左右滑动切歌的手势识别区域是整条悬浮栏
     // 视觉上是封面+歌名歌手那一行整体跟手平移，靠 SwipeToSkipCoverState 把两者串起来
     val swipeState = rememberSwipeToSkipCoverState()
-    val swipeDirection = swipeState.syncCurrentKey(
+    swipeState.syncCurrentKey(
         key = currentTrack.mediaId,
         previousKey = previousQueueItem?.songId?.toString(),
         nextKey = nextQueueItem?.songId?.toString(),
@@ -232,12 +232,8 @@ fun MiniPlayerCard(
             trackWork = currentTrackWork
         )
     }
-    var pendingSlideInKey by remember { mutableStateOf<Any?>(null) }
-    if (swipeDirection != null) {
-        pendingSlideInKey = currentTrack.mediaId
-    }
-    LaunchedEffect(pendingSlideInKey) {
-        if (pendingSlideInKey != null) {
+    LaunchedEffect(swipeState.slideInRequestId) {
+        if (swipeState.slideInRequestId != 0) {
             animate(swipeState.offsetX, 0f, 0f, motion.spec(SwipeCoverSpringSpec)) { value, _ ->
                 swipeState.offsetX = value
             }
