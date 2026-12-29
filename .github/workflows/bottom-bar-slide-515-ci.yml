@@ -1,0 +1,28 @@
+name: Bottom bar slide regression
+
+on:
+  push:
+    branches: [ci/bottom-bar-slide-515]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bottom-bar-slide-515
+  cancel-in-progress: true
+
+jobs:
+  android-unit-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run the swipe state regression
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.lin0721.linmusic.core.ui.components.SwipeToSkipCoverStateTest' --no-daemon
