@@ -17,6 +17,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +82,10 @@ class SwipeToSkipCoverState {
     private var confirmedQueueIndex: Int? = null
     private var lastQueueIndex: Int? = null
 
+    // 每次外部切歌产生独立滑入请求，不能以曲目的 key 去重
+    var slideInRequestId by mutableIntStateOf(0)
+        private set
+
     // 预览内容不跟着刷新，等 syncCurrentKey 探测到曲目真正切换完成后再放开
     var isTransitioning by mutableStateOf(false)
         private set
@@ -127,6 +132,7 @@ class SwipeToSkipCoverState {
                 SwipeDirection.PREVIOUS -> -containerWidthPx
                 null -> 0f
             }
+            if (direction != null) slideInRequestId++
             syncedKey = key
             isTransitioning = false
             isDragConfirmed = false
