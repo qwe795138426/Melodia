@@ -71,6 +71,29 @@ class SwipeToSkipCoverStateTest {
     }
 
     @Test
+    fun `按钮切歌滑回后再次按钮切到相同曲目仍请求滑入`() {
+        val state = stateAt("A", "C", "B", 0)
+
+        assertEquals(SwipeDirection.NEXT, state.syncCurrentKey("B", "A", "C", SwipeQueueTarget(1, "B")))
+        val firstRequest = state.slideInRequestId
+        assertTrue(firstRequest > 0)
+        state.offsetX = 0f
+
+        state.beginTransition()
+        state.offsetX = 100f
+        assertNull(state.syncCurrentKey("A", "C", "B", SwipeQueueTarget(0, "A")))
+        assertEquals(firstRequest, state.slideInRequestId)
+        assertEquals(0f, state.offsetX)
+
+        assertEquals(SwipeDirection.NEXT, state.syncCurrentKey("B", "A", "C", SwipeQueueTarget(1, "B")))
+        assertEquals(firstRequest + 1, state.slideInRequestId)
+        assertEquals(100f, state.offsetX)
+
+        state.syncCurrentKey("B", "A", "C", SwipeQueueTarget(1, "B"))
+        assertEquals(firstRequest + 1, state.slideInRequestId)
+    }
+
+    @Test
     fun `未提供队列位置时不冻结`() {
         val state = SwipeToSkipCoverState()
         state.syncCurrentKey("A", "B", "A")
