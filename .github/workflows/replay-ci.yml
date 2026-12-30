@@ -1,0 +1,33 @@
+name: Same-track replay regression
+on:
+  push:
+    branches: [ci/replay-b388465b]
+permissions:
+  contents: read
+jobs:
+  desktop-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run player desktop tests
+        run: ./gradlew :shared:desktopTest --tests 'com.lin0721.linmusic.feature.player.PlayerDynamicCoverTest' --no-daemon --no-build-cache
+      - name: Verify new regression actually passed
+        shell: python
+        run: |
+          import pathlib, xml.etree.ElementTree as ET
+          cls = "com.lin0721.linmusic.feature.player.PlayerDynamicCoverTest"
+          test = "清空播放后重播同一首歌重新获取歌词且连续更新不重复请求"
+          xml = pathlib.Path("shared/build/test-results/desktopTest", f"TEST-{cls}.xml")
+          suite = ET.parse(xml).getroot()
+          cases = suite.findall("testcase")
+          matches = [c for c in cases if c.get("classname") == cls and c.get("name") in {test, test + "()"}]
+          if len(matches) != 1 or any(matches[0].find(t) is not None for t in ("skipped", "failure", "error")):
+              raise SystemExit(f"Expected exactly one passing {test}; matches={len(matches)}")
+          print(f"PASS {cls}.{test}; class cases={len(cases)}; file={xml}")
