@@ -25,9 +25,16 @@ jobs:
           cls = "com.lin0721.linmusic.feature.player.PlayerDynamicCoverTest"
           test = "清空播放后重播同一首歌重新获取歌词且连续更新不重复请求"
           xml = pathlib.Path("shared/build/test-results/desktopTest", f"TEST-{cls}.xml")
+          print("JUnit report filenames:", [p.name for p in sorted(xml.parent.glob("TEST-*.xml"))])
           suite = ET.parse(xml).getroot()
           cases = suite.findall("testcase")
-          matches = [c for c in cases if c.get("classname") == cls and c.get("name") in {test, test + "()"}]
-          if len(matches) != 1 or any(matches[0].find(t) is not None for t in ("skipped", "failure", "error")):
+          bad_tags = ("skipped", "failure", "error", "flakyFailure", "flakyError", "rerunFailure", "rerunError")
+          for c in cases:
+              print("JUnit case:", repr(c.get("classname")), repr(c.get("name")),
+                    [t for t in bad_tags if c.find(t) is not None])
+          # KotlinJvmTest in KGP 2.4.20 appends the target name to the test display name.
+          accepted_names = {test, test + "()", test + "[desktop]", test + "()[desktop]"}
+          matches = [c for c in cases if c.get("classname") == cls and c.get("name") in accepted_names]
+          if len(matches) != 1 or any(matches[0].find(t) is not None for t in bad_tags):
               raise SystemExit(f"Expected exactly one passing {test}; matches={len(matches)}")
           print(f"PASS {cls}.{test}; class cases={len(cases)}; file={xml}")
