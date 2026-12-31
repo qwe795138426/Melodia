@@ -42,8 +42,32 @@ jobs:
       - name: Build only Windows setup
         shell: pwsh
         run: |
-          .\gradlew.bat :desktopApp:packageReleaseSetup -PreleaseVersionName=2.8.1 -PrequireSmtc=true -PrequireUninstaller=true --no-daemon
-          if ($LASTEXITCODE) { throw 'Build failed' }
+          # Construct literal arguments rather than allowing PowerShell to parse the dotted version.
+          # Check Gradle's actual received properties before settings/project configuration.
+          $init = Join-Path $env:RUNNER_TEMP 'melodia557-verify-args.gradle'
+          @'
+          if (gradle.parent == null) {
+              def expected = [releaseVersionName: '2.8.1', requireSmtc: 'true', requireUninstaller: 'true']
+              expected.each { key, value ->
+                  if (gradle.startParameter.projectProperties.get(key) != value) {
+                      throw new GradleException("CI argument mismatch for " + key)
+                  }
+              }
+              println('CI Gradle argument receipt: releaseVersionName=2.8.1; requireSmtc=true; requireUninstaller=true')
+          }
+          '@ | Set-Content -LiteralPath $init -Encoding utf8
+          $packageArgs = @(
+            ':desktopApp:packageReleaseSetup'
+            '-PreleaseVersionName=2.8.1'
+            '-PrequireSmtc=true'
+            '-PrequireUninstaller=true'
+            '--init-script'
+            $init
+            '--no-daemon'
+          )
+          & .\gradlew.bat @packageArgs
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) { throw "Build failed (Gradle exit $gradleExit)" }
       - name: Embedded MSI and neutral fixture upgrades
         shell: pwsh
         run: |
