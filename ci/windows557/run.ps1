@@ -20,7 +20,7 @@ if(-not $FixtureSmoke){
  $embedded=Join-Path $root 'embedded.msi'
  $code=((Get-Content (Join-Path $receipts 'metadata.txt')|Where-Object {$_ -like 'ProductCode=*'}) -split '=',2)[1]
 }
-$installer=New-Object -ComObject WindowsInstaller.Installer
+. "$PSScriptRoot/native-msi.ps1"
 $upgrade='{6F0B8A52-3C1E-4D7A-9B25-8E4C2F1D7A93}'
 $candle=Get-Command candle.exe -ErrorAction SilentlyContinue
 $wix=if($candle){Split-Path $candle.Source}elseif($env:WIX){Join-Path $env:WIX 'bin'}else{Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'}
@@ -34,14 +34,15 @@ function ExecProcess($exe,$arguments,$allowed=@(0)){
  return $p.ExitCode
 }
 function Msi($arguments,$allowed=@(0)){return ExecProcess "$env:SystemRoot\System32\msiexec.exe" $arguments $allowed}
-function Contexts($product){@($installer.ProductsEx($product,'',7))}
+function Contexts([string]$product){[Msi557Native]::Products($product)}
 function AssertProduct($product,$path,$scope,$ver){
- $rows=Contexts $product
+ $rows=@(Contexts $product)
  if($rows.Count -ne 1 -or [int]$rows[0].Context -ne $(if($scope -eq 'perMachine'){4}else{2})){throw 'Unexpected product context'}
+ if($rows[0].InstallProperty('State') -ne '5'){throw 'Product present but not installed'}
  if([version]$rows[0].InstallProperty('VersionString') -ne [version]$ver){throw 'Wrong version registration'}
  if($rows[0].InstallProperty('InstallLocation').TrimEnd('\') -ne $path.TrimEnd('\')){throw 'Wrong install location'}
 }
-function Absent($product){if((Contexts $product).Count -ne 0){throw 'Old product still registered'}}
+function Absent($product){if(@(Contexts $product).Count -ne 0){throw 'Old product still registered'}}
 function ScopeProps($scope){if($scope -eq 'perMachine'){return ' ALLUSERS=1'}else{return ' ALLUSERS=2 MSIINSTALLPERUSER=1'}}
 function SetupFresh($path,$scope){
  $a='/S /nodesktop'
@@ -109,9 +110,21 @@ function Fixture($version,$scope,$path,$label){
   InvokeFixtureNative (Join-Path $wix 'light.exe') @('-nologo','-sval','fixture.wixobj','-out','fixture.msi') (Join-Path $dir 'light')
  }finally{Pop-Location}
  $msi=Join-Path $dir 'fixture.msi'
+ Write-Host "$label built neutral MSI; native metadata read"
+ $meta=[Msi557Database]::new($msi,$false)
+ try{
+  $productRows=$meta.Query('SELECT `Property`,`Value` FROM `Property`',2)
+  $properties=@{}
+  foreach($row in $productRows){$properties[$row[0]]=$row[1]}
+  if($properties['ProductCode'] -ne $id -or $properties['ProductVersion'] -ne $version -or $properties['UpgradeCode'] -ne $upgrade){throw 'Wrong neutral fixture MSI metadata'}
+  $meta.Export('Property',$dir,'fixture-property.idt')
+ }finally{$meta.Dispose()}
+ Absent $id
+ Write-Host "$label native preinstall absence PASS; invoking neutral MSI"
  $scopeArgs=if($scope -eq 'perMachine'){'ALLUSERS=1'}else{'ALLUSERS=""'}
  [void](Msi "/i `"$msi`" /qn REBOOT=ReallySuppress INSTALLDIR=`"$path`" $scopeArgs")
  AssertProduct $id $path $scope $version
+ Write-Host "$label native registration PASS"
  return $id
 }
 function ParseFixtureCode($output){
@@ -173,6 +186,24 @@ if($FixtureSmoke){
   if(Test-Path -LiteralPath (Join-Path $path 'app\desktopApp.jar')){throw 'Fixture uninstall left packaged JAR'}
   Report "$label native build / scalar GUID / registration / uninstall / sentinels PASS"
  }
+ # Exercise native database transaction on an isolated neutral MSI copy.
+ $original=Join-Path $root 'smoke-perUser/fixture.msi'
+ $scratchDb=Join-Path $root 'native-db-smoke.msi'
+ Copy-Item -LiteralPath $original -Destination $scratchDb
+ $sql='INSERT INTO `Property` (`Property`,`Value`) VALUES (''M557DBTEST'',''neutral'')'
+ $query='SELECT `Value` FROM `Property` WHERE `Property` = ''M557DBTEST'''
+ $db=[Msi557Database]::new($scratchDb,$true)
+ try{$db.Exec($sql)}finally{$db.Dispose()}
+ $db=[Msi557Database]::new($scratchDb,$false)
+ try{if($db.Query($query,1).Length -ne 0){throw 'Uncommitted neutral MSI change persisted'}}finally{$db.Dispose()}
+ $db=[Msi557Database]::new($scratchDb,$true)
+ try{$db.Exec($sql);$db.Commit()}finally{$db.Dispose()}
+ $db=[Msi557Database]::new($scratchDb,$false)
+ try{
+  $rows=$db.Query($query,1)
+  if($rows.Length -ne 1 -or $rows[0][0] -ne 'neutral'){throw 'Committed neutral MSI metadata differs'}
+ }finally{$db.Dispose()}
+ Report 'Prebuild native database query/export/execute/commit/discard PASS'
  Report 'Prebuild negative/native failure and GUID contract PASS'
  return
 }
@@ -202,18 +233,19 @@ foreach($scope in @('perUser','perMachine')){
 # Rollback: copied MSI only, deliberately fail after InstallExecute executes generated script.
 $rollback=Join-Path $root 'rollback-only.msi'
 Copy-Item $embedded $rollback
-$db=$installer.OpenDatabase($rollback,1)
-function Sql($query){ $v=$db.OpenView($query);$v.Execute();$v.Close() }
-$v=$db.OpenView('SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`');$v.Execute()
-$map=@{};while($r=$v.Fetch()){$map[$r.StringData(1)]=$r.IntegerData(2)};$v.Close()
-$final=$map['InstallFinalize']
-if($map.ContainsKey('InstallExecute') -or $map.ContainsKey('InstallExecuteAgain')){throw 'Unexpected execute action; rollback injection cannot be assumed'}
-if(($map.Values|Where-Object {$_ -gt 0 -and $_ -lt $final}|Measure-Object -Maximum).Maximum -ge ($final-2)){throw 'No isolated rollback action slots'}
-Sql ('INSERT INTO `InstallExecuteSequence` (`Action`,`Sequence`) VALUES (''InstallExecute'','+($final-2)+')')
-Sql 'INSERT INTO `CustomAction` (`Action`,`Type`,`Target`) VALUES (''FixtureAbortAfterExecute'',19,''Intentional isolated rollback test'')'
-Sql ('INSERT INTO `InstallExecuteSequence` (`Action`,`Condition`,`Sequence`) VALUES (''FixtureAbortAfterExecute'',''JP_UPGRADABLE_FOUND'','+($final-1)+')')
-$db.Commit()
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+$db=[Msi557Database]::new($rollback,$true)
+try{
+ $rows=$db.Query('SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`',2)
+ $map=@{};foreach($row in $rows){$map[$row[0]]=[int]$row[1]}
+ $final=$map['InstallFinalize']
+ if(-not $final){throw 'Missing InstallFinalize'}
+ if($map.ContainsKey('InstallExecute') -or $map.ContainsKey('InstallExecuteAgain')){throw 'Unexpected execute action; rollback injection cannot be assumed'}
+ if(($map.Values|Where-Object {$_ -gt 0 -and $_ -lt $final}|Measure-Object -Maximum).Maximum -ge ($final-2)){throw 'No isolated rollback action slots'}
+ $db.Exec(('INSERT INTO `InstallExecuteSequence` (`Action`,`Sequence`) VALUES (''InstallExecute'','+($final-2)+')'))
+ $db.Exec('INSERT INTO `CustomAction` (`Action`,`Type`,`Target`) VALUES (''FixtureAbortAfterExecute'',19,''Intentional isolated rollback test'')')
+ $db.Exec(('INSERT INTO `InstallExecuteSequence` (`Action`,`Condition`,`Sequence`) VALUES (''FixtureAbortAfterExecute'',''JP_UPGRADABLE_FOUND'','+($final-1)+')'))
+ $db.Commit()
+}finally{$db.Dispose()}
 foreach($scope in @('perUser','perMachine')){
  $label='rollback-'+$scope
  $path=Join-Path $base $label

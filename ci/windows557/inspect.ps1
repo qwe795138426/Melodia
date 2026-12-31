@@ -42,19 +42,16 @@ $msi=Join-Path $scratchRoot 'embedded.msi'
 $hash=(Get-FileHash $msi -Algorithm SHA256).Hash
 if($hash -ne (Get-FileHash $Patched -Algorithm SHA256).Hash){throw 'Embedded MSI differs from Gradle patched MSI'}
 @(('setup_sha256='+ (Get-FileHash $Setup -Algorithm SHA256).Hash),('embedded_equals_patched_sha256='+$hash)) | Set-Content (Join-Path $receipts 'hashes.txt')
-$installer=New-Object -ComObject WindowsInstaller.Installer
-$db=$installer.OpenDatabase($msi,0)
-function Export-MsiTable([string]$table) {
- $list=$db.OpenView('SELECT `Name` FROM `_Tables`')
- $list.Execute()
- $present=$false
- while($rec=$list.Fetch()){if($rec.StringData(1) -eq $table){$present=$true;break}}
- $list.Close()
- if(-not $present){'ABSENT' | Set-Content (Join-Path $scratchRoot ($table+'.absent'));return}
- $db.Export($table,$scratchRoot,($table+'.idt'))
-}
-# MSI Product values reside in Property; Product is a WiX source element.
-@('Property','Upgrade','CustomAction','InstallExecuteSequence','File','Component','RemoveFile','WixRemoveFolderEx','Directory','Feature','FeatureComponents')|ForEach-Object { Export-MsiTable $_ }
+. "$PSScriptRoot/native-msi.ps1"
+$db=[Msi557Database]::new($msi,$false)
+try{
+ $tables=$db.Query('SELECT `Name` FROM `_Tables`',1)
+ $tableNames=@();foreach($row in $tables){$tableNames+= $row[0]}
+ foreach($table in @('Property','Upgrade','CustomAction','InstallExecuteSequence','File','Component','RemoveFile','WixRemoveFolderEx','Directory','Feature','FeatureComponents')){
+  if($table -notin $tableNames){'ABSENT' | Set-Content (Join-Path $scratchRoot ($table+'.absent'));continue}
+  $db.Export($table,$scratchRoot,($table+'.idt'))
+ }
+}finally{$db.Dispose()}
 $prop=Get-Content (Join-Path $scratchRoot 'Property.idt') | Select-Object -Skip 3 | ConvertFrom-Csv -Delimiter "`t" -Header Property,Value
 $seq=Get-Content (Join-Path $scratchRoot 'InstallExecuteSequence.idt') | Select-Object -Skip 3 | ConvertFrom-Csv -Delimiter "`t" -Header Action,Condition,Sequence
 $act=Get-Content (Join-Path $scratchRoot 'CustomAction.idt') | Select-Object -Skip 3 | ConvertFrom-Csv -Delimiter "`t" -Header Action,Type,Source,Target
