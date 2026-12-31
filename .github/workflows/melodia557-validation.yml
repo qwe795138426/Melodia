@@ -1,0 +1,60 @@
+name: Melodia 557 isolated synthetic upgrade validation
+on:
+  push:
+    branches: ['ci/melodia-557-windows-a5d6996']
+permissions:
+  contents: read
+concurrency:
+  group: melodia557-isolated
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.repository == 'qwe795138426/Melodia'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Source media exclusion
+        shell: bash
+        run: |
+          if git ls-files | grep -Ei '\.(mp3|wav|flac|ogg|aac|m4a|opus|mp4|webm|midi|mid|wma|aiff)$'; then
+            echo 'Tracked media found; stop before package build'; exit 1
+          fi
+      - name: Parse PowerShell harness before build
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem ci/windows557 -Filter '*.ps1') {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+      - name: Prebuild neutral MSI fixture smoke
+        shell: pwsh
+        run: |
+          .\ci\windows557\run.ps1 -FixtureSmoke -Receipts "$env:RUNNER_TEMP\melodia557-receipts"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Build only Windows setup
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktopApp:packageReleaseSetup -PreleaseVersionName=2.8.1 -PrequireSmtc=true -PrequireUninstaller=true --no-daemon
+          if ($LASTEXITCODE) { throw 'Build failed' }
+      - name: Embedded MSI and neutral fixture upgrades
+        shell: pwsh
+        run: |
+          .\ci\windows557\run.ps1 -Setup desktopApp/build/compose/binaries/main-release/setup/Melodia-v2.8.1-windows-x64-setup.exe -Patched desktopApp/build/installer-setup/Melodia.msi -Receipts "$env:RUNNER_TEMP\melodia557-receipts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: melodia557-synthetic-text-receipts
+          path: |
+            ${{ runner.temp }}/melodia557-receipts/hashes.txt
+            ${{ runner.temp }}/melodia557-receipts/metadata.txt
+            ${{ runner.temp }}/melodia557-receipts/scenarios.txt
+          if-no-files-found: warn
+          retention-days: 3
