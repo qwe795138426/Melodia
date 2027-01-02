@@ -1,0 +1,125 @@
+name: Melodia 567 R2 isolated verification
+
+'on':
+  push:
+    branches:
+      - ci/melodia-567-r2-da7892b6
+
+permissions:
+  contents: read
+
+concurrency:
+  group: melodia-567-r2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'qwe795138426/Melodia' && github.ref == 'refs/heads/ci/melodia-567-r2-da7892b6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EXPECTED_PRODUCT: '3a333c3b3dca22e59c8158b592b97c47568c4f65'
+
+    steps:
+      - name: Check out exact CI commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify product parent and CI-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PRODUCT"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/ci-melodia-567-r2.yml"
+          printf 'CI_HEAD %s\nPRODUCT_PARENT %s\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)"
+
+      - name: JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Gradle wrapper cache (read-only)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Run affected and full existing regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --no-build-cache --console=plain :shared:desktopTest :app:testDebugUnitTest :desktopApp:test :desktopApp:compileKotlin 2>&1 | tee "$RUNNER_TEMP/melodia-567-r2-gradle.log"
+
+      - name: Verify actual test reports and disclose retries
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          required = {
+              ("PlayerLayoutTest", "legacy implicit actions preserve untouched stock while new or explicit dynamic follow settings"),
+              ("PlayerButtonLayoutTest", "legacy implicit defaults retain base order only before user customization"),
+          }
+          seen = set()
+          failures = []
+          retries = []
+          for module, report in (
+              ("shared", "shared/build/test-results/desktopTest"),
+              ("android", "app/build/test-results/testDebugUnitTest"),
+              ("desktop", "desktopApp/build/test-results/test"),
+          ):
+              files = sorted(Path(report).glob("TEST-*.xml"))
+              if not files:
+                  failures.append(module + ": no actual XML results")
+                  continue
+              count = skipped = bad = 0
+              for path in files:
+                  for case in ET.parse(path).getroot().iter("testcase"):
+                      count += 1
+                      clazz = case.attrib.get("classname", "")
+                      name = case.attrib.get("name", "")
+                      tags = {child.tag for child in case}
+                      has_bad = bool(tags & {"error", "failure"})
+                      has_skip = "skipped" in tags
+                      if has_skip:
+                          skipped += 1
+                      if has_bad:
+                          bad += 1
+                          failures.append(module + ": " + clazz + " " + name)
+                      if tags & {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}:
+                          retries.append(module + ": " + clazz + " " + name)
+                      if module == "shared":
+                          for expected in required:
+                              if clazz.rsplit(".", 1)[-1] == expected[0] and expected[1] in name:
+                                  if has_bad or has_skip:
+                                      failures.append("required case failed/skipped: " + name)
+                                  else:
+                                      seen.add(expected)
+              if not count:
+                  failures.append(module + ": zero test cases")
+              print(f"ACTUAL_TESTS {module} count={count} skipped={skipped} failures={bad}")
+          for clazz, name in sorted(seen):
+              print(f"FOCUSED_OK {clazz}: {name}")
+          for missing in sorted(required - seen):
+              failures.append("missing actual focused test: " + str(missing))
+          log = Path(os.environ["RUNNER_TEMP"]) / "melodia-567-r2-gradle.log"
+          if not log.is_file():
+              failures.append("missing Gradle execution log")
+          else:
+              retry_lines = re.findall(r"^.+ > .+ FAILED\s*$", log.read_text(errors="replace"), re.M)
+              retries.extend(line.strip() for line in retry_lines)
+          for retry in sorted(set(retries)):
+              print("RETRY_OR_TRANSIENT_FAILURE", retry)
+          for failure in failures:
+              print("FAILED_EVIDENCE", failure)
+          if retries:
+              raise SystemExit("Test retry/flaky failure observed; do not report an entirely green run.")
+          if failures:
+              raise SystemExit(1)
+          PY
