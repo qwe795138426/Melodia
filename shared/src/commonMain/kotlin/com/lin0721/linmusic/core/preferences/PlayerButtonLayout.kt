@@ -157,10 +157,14 @@ object PlayerButtonLayout {
     fun resolveActionButtons(
         baseButtons: List<String>,
         config: PlayerButtonLayoutConfig,
-        fixed: Boolean = false
+        fixed: Boolean = false,
+        preserveLegacyDefaults: Boolean = false
     ): List<String> {
         if (fixed && baseButtons.isNotEmpty()) return baseButtons
         val normalized = normalize(config)
+        if (preserveLegacyDefaults && baseButtons.isNotEmpty() && normalized.actionButtons == DEFAULT_ACTIONS) {
+            return baseButtons
+        }
         val userButtons = normalized.actionButtons
             .filter { it.visible && it.item.allowInActionRow }
             .map { it.item.key }

@@ -52,6 +52,7 @@ import com.lin0721.linmusic.core.ui.icons.Tune
 fun PlayerActionRow(
     buttons: List<String>,
     fixed: Boolean,
+    preserveLegacyDefaults: Boolean,
     arrangement: Arrangement.Horizontal,
     iconScale: Float,
     onOutputDeviceClick: () -> Unit,
@@ -73,8 +74,8 @@ fun PlayerActionRow(
     playbackSpeed: Float = PodcastSpeedPolicy.DEFAULT_SPEED,
     onSpeedClick: (() -> Unit)? = null
 ) {
-    val resolvedButtons = remember(buttons, playerButtonLayout, fixed) {
-        PlayerButtonLayout.resolveActionButtons(buttons, playerButtonLayout, fixed)
+    val resolvedButtons = remember(buttons, playerButtonLayout, fixed, preserveLegacyDefaults) {
+        PlayerButtonLayout.resolveActionButtons(buttons, playerButtonLayout, fixed, preserveLegacyDefaults)
     }
     val buttonModifier = Modifier.size(40.dp * iconScale)
     val iconModifier = Modifier.size(24.dp * iconScale)

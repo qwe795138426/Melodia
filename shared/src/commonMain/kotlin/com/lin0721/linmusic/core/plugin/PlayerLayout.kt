@@ -201,6 +201,8 @@ data class PlayerLayoutNode(
     // controls / actions 的按钮及顺序
     val buttons: List<String> = emptyList(),
     val fixedActions: Boolean = false,
+    // API 1.13 及以下未声明 buttons/fixed:false 的旧行保留未自定义时的默认外观。
+    val legacyImplicitActionDefaults: Boolean = false,
     val size: LayoutSize = LayoutSize.MEDIUM,
     val text: String = "",
     val textStyle: LayoutTextStyle = LayoutTextStyle.BODY,
@@ -596,13 +598,18 @@ object PlayerLayoutParser {
             val legacyActions = androidActions && (androidActionApi ?: 0) < PlayerLayoutArea.ACTION_ROW_API_MINOR
             // 旧插件也可能把每个按钮放在独立的 actions 中，不能把整行用户配置填进每个槽位。
             val explicitActions = androidActions && obj["buttons"] is JsonArray
+            val fixedValue = if (androidActions) {
+                (obj["fixed"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            } else null
             val fixedActions = if (androidActions && "fixed" in obj) {
-                val value = (obj["fixed"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-                if (value == null || (value && !explicitActions)) {
+                if (fixedValue == null || (fixedValue && !explicitActions)) {
                     warnings += "actions.fixed 需要布尔值，固定时须显式提供 buttons，已忽略"
                 }
-                explicitActions && value != false
+                explicitActions && fixedValue != false
             } else explicitActions
+            // 隐式旧布局在未自定义时原本保留区域默认按钮及顺序。
+            // 显式 fixed:false 或 1.14 新布局仍完全遵循宿主工具行配置。
+            val legacyImplicitActionDefaults = legacyActions && !explicitActions && fixedValue != false
             val buttons = when (type) {
                 LayoutNodeType.CONTROLS -> buttons(obj, controlButtons, "播放控制", warnings) ?: defaultControls
                 LayoutNodeType.ACTIONS -> buttons(obj, actionButtons, "操作按钮", warnings) ?: defaultActions
@@ -693,6 +700,7 @@ object PlayerLayoutParser {
                 },
                 buttons = buttons,
                 fixedActions = fixedActions,
+                legacyImplicitActionDefaults = legacyImplicitActionDefaults,
                 size = if (legacyActions) LayoutSize.MEDIUM else enumValue(obj, "size", LayoutSize::fromKey, warnings) ?: LayoutSize.MEDIUM,
                 text = text,
                 textStyle = enumValue(obj, "style", LayoutTextStyle::fromKey, warnings) ?: LayoutTextStyle.BODY,

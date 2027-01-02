@@ -136,6 +136,21 @@ class PlayerButtonLayoutTest {
     }
 
     @Test
+    fun `legacy implicit defaults retain base order only before user customization`() {
+        val stock = listOf("device", "queue", "share", "quality", "more")
+        val customized = PlayerButtonLayout.DEFAULT.copy(actionButtons =
+            PlayerButtonLayout.DEFAULT.actionButtons.map { it.copy(visible = it.item == PlayerButton.QUEUE) })
+        assertEquals(stock, PlayerButtonLayout.resolveActionButtons(stock, PlayerButtonLayout.DEFAULT,
+            preserveLegacyDefaults = true))
+        assertEquals(listOf("queue"), PlayerButtonLayout.resolveActionButtons(stock, customized,
+            preserveLegacyDefaults = true))
+        assertEquals(listOf("device", "quality", "share", "queue"),
+            PlayerButtonLayout.resolveActionButtons(stock, PlayerButtonLayout.DEFAULT))
+        assertEquals(listOf("share"), PlayerButtonLayout.resolveActionButtons(listOf("share"), customized,
+            fixed = true, preserveLegacyDefaults = true))
+    }
+
+    @Test
     fun `未自定义时插件工具行保持原样内置布局走默认列表`() {
         val pluginButtons = listOf("device", "queue", "share", "quality", "more")
         assertEquals(pluginButtons, PlayerButtonLayout.resolveActionButtons(pluginButtons, PlayerButtonLayout.DEFAULT, fixed = true))

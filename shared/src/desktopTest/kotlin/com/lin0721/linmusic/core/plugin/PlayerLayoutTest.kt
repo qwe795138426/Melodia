@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -72,6 +73,58 @@ class PlayerLayoutTest {
                 PlayerButtonLayout.resolveActionButtons(it.buttons, config, it.fixedActions)
             }
             assertEquals(listOf("sleepTimer", "comments", "share", "queue", "queue"), rows.map { it.single() })
+        }
+    }
+
+    @Test
+    fun `legacy implicit actions preserve untouched stock while new or explicit dynamic follow settings`() {
+        val stock = listOf("device", "queue", "share", "quality", "more")
+        val hostDefault = listOf("device", "quality", "share", "queue")
+        val custom = PlayerButtonLayout.DEFAULT.copy(actionButtons =
+            PlayerButtonLayout.DEFAULT.actionButtons.map { it.copy(visible = it.item == PlayerButton.QUEUE) })
+        fun row(area: PlayerLayoutArea, minor: Int, suffix: String): PlayerLayoutNode {
+            val lyrics = if (area == PlayerLayoutArea.ANDROID_LYRICS) """,{"type":"lyricsView"}""" else ""
+            val tree = json("""{"type":"column","children":[{"type":"controls"},{"type":"actions"$suffix}$lyrics]}""")
+            val parsed = PlayerLayoutParser.parse(area, tree, minor) as PlayerLayoutParseResult.Success
+            return parsed.root.children.first { it.type == LayoutNodeType.ACTIONS }
+        }
+        fun resolve(node: PlayerLayoutNode, config: com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig) =
+            PlayerButtonLayout.resolveActionButtons(node.buttons, config, node.fixedActions, node.legacyImplicitActionDefaults)
+        for (area in listOf(PlayerLayoutArea.ANDROID_FULL_PLAYER, PlayerLayoutArea.ANDROID_FULL_PLAYER_WIDE, PlayerLayoutArea.ANDROID_LYRICS)) {
+            for (minor in listOf(0, 9, 12, 13)) {
+                val implicit = row(area, minor, "")
+                assertFalse(implicit.fixedActions)
+                assertTrue(implicit.legacyImplicitActionDefaults)
+                assertEquals(stock, implicit.buttons)
+                assertEquals(stock, resolve(implicit, PlayerButtonLayout.DEFAULT))
+                assertEquals(listOf("queue"), resolve(implicit, custom))
+                // Invalid fixed is ignored, not an opt-in to new behavior.
+                val invalid = row(area, minor, ""","fixed":"false" """)
+                assertTrue(invalid.legacyImplicitActionDefaults)
+                assertEquals(stock, resolve(invalid, PlayerButtonLayout.DEFAULT))
+                // Explicit overrides and the original distinct-slot fix remain intact.
+                val dynamic = row(area, minor, ""","fixed":false""")
+                assertFalse(dynamic.legacyImplicitActionDefaults)
+                assertEquals(hostDefault, resolve(dynamic, PlayerButtonLayout.DEFAULT))
+                assertEquals(listOf("queue"), resolve(dynamic, custom))
+                val fixed = row(area, minor, ""","buttons":["share"]""")
+                assertTrue(fixed.fixedActions)
+                assertFalse(fixed.legacyImplicitActionDefaults)
+                assertEquals(listOf("share"), resolve(fixed, custom))
+            }
+            val modern = row(area, 14, "")
+            assertFalse(modern.legacyImplicitActionDefaults)
+            assertEquals(hostDefault, resolve(modern, PlayerButtonLayout.DEFAULT))
+            assertEquals(listOf("queue"), resolve(modern, custom))
+        }
+        for (minor in listOf(13, 14)) {
+            val desktop = json("""{"type":"column","children":[{"type":"controls"},{"type":"progress"},{"type":"actions","buttons":["queue","volume"],"arrange":"spaceBetween"}]}""")
+            val parsed = PlayerLayoutParser.parse(PlayerLayoutArea.DESKTOP_PLAYER_BAR, desktop, minor) as PlayerLayoutParseResult.Success
+            val desktopRow = parsed.root.children.last()
+            assertFalse(desktopRow.fixedActions)
+            assertFalse(desktopRow.legacyImplicitActionDefaults)
+            assertEquals(listOf("queue", "volume"), desktopRow.buttons)
+            assertEquals(LayoutArrange.SPACE_BETWEEN, desktopRow.arrange)
         }
     }
 

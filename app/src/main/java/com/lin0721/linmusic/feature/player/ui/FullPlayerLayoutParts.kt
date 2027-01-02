@@ -344,6 +344,7 @@ class FullPlayerLayoutParts(
             )
             LayoutNodeType.ACTIONS -> PlayerActionRow(
                 fixed = node.fixedActions,
+                preserveLegacyDefaults = node.legacyImplicitActionDefaults,
                 arrangement = node.horizontalArrangement(),
                 iconScale = node.size.scale,
                 buttons = node.buttons,
